@@ -1,0 +1,1776 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Asiki.store - Catatan Konter Pulsa &amp; PPOB</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+    }
+  </style>
+</head>
+<body class="bg-slate-100">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    // --- Lucide Icon Wrapper for Standalone HTML ---
+    function Icon({ name, className = 'w-5 h-5' }) {
+      const spanRef = useRef(null);
+      useEffect(() => {
+        if (!spanRef.current || !window.lucide) return;
+        const iconDef = window.lucide[name];
+        spanRef.current.innerHTML = '';
+        if (iconDef && typeof window.lucide.createElement === 'function') {
+          const svgEl = window.lucide.createElement(iconDef);
+          if (className) svgEl.setAttribute('class', className);
+          spanRef.current.appendChild(svgEl);
+        }
+      }, [name, className]);
+      return <span ref={spanRef} className="inline-flex items-center justify-center shrink-0" aria-hidden="true" />;
+    }
+
+    // --- Helper Functions ---
+    const formatRupiah = (num) => {
+      const value = Number(num) || 0;
+      return new Intl.NumberFormat('id-ID', {
+        style: 'currency',
+        currency: 'IDR',
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 0,
+      }).format(value);
+    };
+
+    const getTodayISO = () => {
+      const now = new Date();
+      const offset = now.getTimezoneOffset();
+      const local = new Date(now.getTime() - offset * 60 * 1000);
+      return local.toISOString().split('T')[0];
+    };
+
+    const getDaysAgoISO = (days) => {
+      const now = new Date();
+      now.setDate(now.getDate() - days);
+      const offset = now.getTimezoneOffset();
+      const local = new Date(now.getTime() - offset * 60 * 1000);
+      return local.toISOString().split('T')[0];
+    };
+
+    const formatDateShort = (dateStr) => {
+      if (!dateStr) return '-';
+      try {
+        const [y, m, d] = dateStr.split('-');
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        return `${d} ${months[parseInt(m, 10) - 1] || m} ${y}`;
+      } catch {
+        return dateStr;
+      }
+    };
+
+    const safeStorageGet = (key, fallback) => {
+      try {
+        const raw = window.localStorage.getItem(key);
+        if (!raw) return fallback;
+        return JSON.parse(raw);
+      } catch {
+        return fallback;
+      }
+    };
+
+    const safeStorageSet = (key, value) => {
+      try {
+        window.localStorage.setItem(key, JSON.stringify(value));
+      } catch {
+        // Ignore storage restrictions
+      }
+    };
+
+    const normalizePhoneWA = (phone) => {
+      if (!phone) return '';
+      let cleaned = phone.replace(/\D/g, '');
+      if (cleaned.startsWith('0')) {
+        cleaned = '62' + cleaned.slice(1);
+      } else if (cleaned.startsWith('8')) {
+        cleaned = '62' + cleaned;
+      }
+      return cleaned;
+    };
+
+    const CATEGORIES = [
+      { id: 'Pulsa', label: 'Pulsa' },
+      { id: 'Paket Data', label: 'Paket Data' },
+      { id: 'Token PLN', label: 'Token PLN' },
+      { id: 'E-Wallet', label: 'Top Up E-Wallet' },
+      { id: 'PPOB', label: 'Tagihan PPOB' },
+      { id: 'Voucher Game', label: 'Voucher Game' },
+      { id: 'Lainnya', label: 'Lainnya' },
+    ];
+
+    const INITIAL_PRODUCTS = [
+      { id: 'prd-1', name: 'Pulsa Telkomsel 10.000', category: 'Pulsa', buyPrice: 10200, sellPrice: 12000 },
+      { id: 'prd-2', name: 'Pulsa Telkomsel 25.000', category: 'Pulsa', buyPrice: 24800, sellPrice: 27000 },
+      { id: 'prd-3', name: 'Pulsa XL / Axis 15.000', category: 'Pulsa', buyPrice: 15100, sellPrice: 17000 },
+      { id: 'prd-4', name: 'Paket Data Freedom 10GB', category: 'Paket Data', buyPrice: 32500, sellPrice: 36000 },
+      { id: 'prd-5', name: 'Token PLN 20.000', category: 'Token PLN', buyPrice: 20100, sellPrice: 22500 },
+      { id: 'prd-6', name: 'Token PLN 50.000', category: 'Token PLN', buyPrice: 50100, sellPrice: 52500 },
+      { id: 'prd-7', name: 'Top Up DANA / OVO 50.000', category: 'E-Wallet', buyPrice: 50500, sellPrice: 53000 },
+      { id: 'prd-8', name: 'Tagihan PDAM / BPJS', category: 'PPOB', buyPrice: 1200, sellPrice: 3500 },
+    ];
+
+    const getInitialTransactions = () => {
+      const today = getTodayISO();
+      const yesterday = getDaysAgoISO(1);
+      return [
+        {
+          id: 'trx-1',
+          date: today,
+          time: '08:15',
+          productName: 'Token PLN 50.000',
+          category: 'Token PLN',
+          buyPrice: 50100,
+          sellPrice: 52500,
+          status: 'Lunas',
+          customerName: 'Ibu Sari',
+          customerPhone: '',
+          note: 'ID 5302194812',
+        },
+        {
+          id: 'trx-2',
+          date: today,
+          time: '09:30',
+          productName: 'Pulsa Telkomsel 25.000',
+          category: 'Pulsa',
+          buyPrice: 24800,
+          sellPrice: 27000,
+          status: 'Hutang',
+          customerName: 'Mas Budi',
+          customerPhone: '081234567890',
+          note: 'Bayar sore katanya',
+        },
+        {
+          id: 'trx-3',
+          date: today,
+          time: '10:05',
+          productName: 'Top Up DANA / OVO 50.000',
+          category: 'E-Wallet',
+          buyPrice: 50500,
+          sellPrice: 53000,
+          status: 'Lunas',
+          customerName: 'Mbak Rina',
+          customerPhone: '',
+          note: 'DANA 0857xxxx',
+        },
+        {
+          id: 'trx-4',
+          date: yesterday,
+          time: '16:40',
+          productName: 'Paket Data Freedom 10GB',
+          category: 'Paket Data',
+          buyPrice: 32500,
+          sellPrice: 36000,
+          status: 'Hutang',
+          customerName: 'Pak Joko',
+          customerPhone: '085611223344',
+          note: 'Paket data anak',
+        },
+        {
+          id: 'trx-5',
+          date: yesterday,
+          time: '19:10',
+          productName: 'Pulsa Telkomsel 10.000',
+          category: 'Pulsa',
+          buyPrice: 10200,
+          sellPrice: 12000,
+          status: 'Lunas',
+          customerName: 'Umum',
+          customerPhone: '',
+          note: '',
+        },
+      ];
+    };
+
+    const getInitialCashflows = () => {
+      const today = getTodayISO();
+      const yesterday = getDaysAgoISO(1);
+      return [
+        {
+          id: 'cf-1',
+          date: today,
+          type: 'Pengeluaran',
+          amount: 15000,
+          description: 'Beli kertas struk thermal 2 roll',
+        },
+        {
+          id: 'cf-2',
+          date: yesterday,
+          type: 'Pemasukan',
+          amount: 500000,
+          description: 'Tambah modal deposit saldo server',
+        },
+      ];
+    };
+
+    function App() {
+      const [activeTab, setActiveTab] = useState('home');
+      const [subPage, setSubPage] = useState(null);
+      const [showAddTrxModal, setShowAddTrxModal] = useState(false);
+      const [toast, setToast] = useState(null);
+      const [confirmDialog, setConfirmDialog] = useState(null);
+
+      const [products, setProducts] = useState(() => safeStorageGet('asiki_products_v1', INITIAL_PRODUCTS));
+      const [transactions, setTransactions] = useState(() => safeStorageGet('asiki_transactions_v1', getInitialTransactions()));
+      const [cashflows, setCashflows] = useState(() => safeStorageGet('asiki_cashflows_v1', getInitialCashflows()));
+
+      useEffect(() => { safeStorageSet('asiki_products_v1', products); }, [products]);
+      useEffect(() => { safeStorageSet('asiki_transactions_v1', transactions); }, [transactions]);
+      useEffect(() => { safeStorageSet('asiki_cashflows_v1', cashflows); }, [cashflows]);
+
+      const showToastMsg = (message, type = 'success') => {
+        setToast({ message, type });
+        setTimeout(() => {
+          setToast((prev) => (prev && prev.message === message ? null : prev));
+        }, 3000);
+      };
+
+      const todayStr = getTodayISO();
+
+      const summary = useMemo(() => {
+        const todayTrx = transactions.filter((t) => t.date === todayStr);
+        const pendapatanHariIni = todayTrx.reduce((sum, t) => sum + (Number(t.sellPrice) || 0), 0);
+        const labaTransaksiHariIni = todayTrx.reduce(
+          (sum, t) => sum + ((Number(t.sellPrice) || 0) - (Number(t.buyPrice) || 0)),
+          0
+        );
+        const totalKasbon = transactions
+          .filter((t) => t.status === 'Hutang')
+          .reduce((sum, t) => sum + (Number(t.sellPrice) || 0), 0);
+        const jumlahKasbon = transactions.filter((t) => t.status === 'Hutang').length;
+
+        return {
+          pendapatanHariIni,
+          labaBersihHariIni: labaTransaksiHariIni,
+          totalKasbon,
+          jumlahKasbon,
+          countHariIni: todayTrx.length,
+        };
+      }, [transactions, todayStr]);
+
+      const [trxForm, setTrxForm] = useState({
+        productId: '',
+        productName: '',
+        category: 'Pulsa',
+        buyPrice: '',
+        sellPrice: '',
+        status: 'Lunas',
+        customerName: '',
+        customerPhone: '',
+        note: '',
+      });
+
+      const openAddTrxModal = (presetProduct = null) => {
+        if (presetProduct && presetProduct.id) {
+          setTrxForm({
+            productId: presetProduct.id,
+            productName: presetProduct.name,
+            category: presetProduct.category,
+            buyPrice: String(presetProduct.buyPrice),
+            sellPrice: String(presetProduct.sellPrice),
+            status: 'Lunas',
+            customerName: '',
+            customerPhone: '',
+            note: '',
+          });
+        } else {
+          setTrxForm({
+            productId: '',
+            productName: '',
+            category: 'Pulsa',
+            buyPrice: '',
+            sellPrice: '',
+            status: 'Lunas',
+            customerName: '',
+            customerPhone: '',
+            note: '',
+          });
+        }
+        setShowAddTrxModal(true);
+      };
+
+      const handleSelectProductInTrx = (prodId) => {
+        if (!prodId) {
+          setTrxForm((prev) => ({ ...prev, productId: '', productName: '' }));
+          return;
+        }
+        const found = products.find((p) => p.id === prodId);
+        if (found) {
+          setTrxForm((prev) => ({
+            ...prev,
+            productId: found.id,
+            productName: found.name,
+            category: found.category,
+            buyPrice: String(found.buyPrice),
+            sellPrice: String(found.sellPrice),
+          }));
+        }
+      };
+
+      const handleSaveTransaction = (e) => {
+        e.preventDefault();
+        const buy = Number(trxForm.buyPrice) || 0;
+        const sell = Number(trxForm.sellPrice) || 0;
+        const name = trxForm.productName.trim() || `${trxForm.category} Manual`;
+
+        if (sell <= 0) {
+          showToastMsg('Harga jual harus lebih dari 0', 'error');
+          return;
+        }
+        if (trxForm.status === 'Hutang' && !trxForm.customerName.trim()) {
+          showToastMsg('Isi nama pelanggan untuk transaksi Hutang', 'error');
+          return;
+        }
+
+        const now = new Date();
+        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+        const newTrx = {
+          id: `trx-${Date.now()}`,
+          date: getTodayISO(),
+          time: timeStr,
+          productName: name,
+          category: trxForm.category,
+          buyPrice: buy,
+          sellPrice: sell,
+          status: trxForm.status,
+          customerName: trxForm.customerName.trim() || 'Umum',
+          customerPhone: trxForm.customerPhone.trim(),
+          note: trxForm.note.trim(),
+        };
+
+        setTransactions((prev) => [newTrx, ...prev]);
+        setShowAddTrxModal(false);
+        showToastMsg(`Transaksi ${name} berhasil dicatat!`);
+      };
+
+      const handleMarkPaid = (trxId) => {
+        setTransactions((prev) =>
+          prev.map((t) => (t.id === trxId ? { ...t, status: 'Lunas' } : t))
+        );
+        showToastMsg('Hutang ditandai Lunas!');
+      };
+
+      const handleDeleteTrx = (trx) => {
+        setConfirmDialog({
+          title: 'Hapus Transaksi?',
+          message: `Hapus catatan "${trx.productName}" senilai ${formatRupiah(trx.sellPrice)}?`,
+          onConfirm: () => {
+            setTransactions((prev) => prev.filter((t) => t.id !== trx.id));
+            setConfirmDialog(null);
+            showToastMsg('Transaksi dihapus');
+          },
+        });
+      };
+
+      const handleResetDemo = () => {
+        setConfirmDialog({
+          title: 'Reset Data Demo?',
+          message: 'Semua data transaksi, produk, dan arus kas akan dikembalikan ke contoh awal.',
+          onConfirm: () => {
+            setProducts(INITIAL_PRODUCTS);
+            setTransactions(getInitialTransactions());
+            setCashflows(getInitialCashflows());
+            setConfirmDialog(null);
+            showToastMsg('Data demo berhasil direset');
+          },
+        });
+      };
+
+      const goToTab = (tab) => {
+        setSubPage(null);
+        setActiveTab(tab);
+      };
+
+      return (
+        <div className="min-h-screen bg-slate-100 text-slate-800 flex justify-center">
+          <div className="w-full max-w-lg min-h-screen bg-slate-50 relative flex flex-col shadow-xl border-x border-slate-200/80 pb-24">
+            {/* Header */}
+            <header className="sticky top-0 z-30 bg-gradient-to-r from-blue-700 via-blue-600 to-emerald-600 text-white px-4 py-3.5 shadow-md">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  {subPage ? (
+                    <button
+                      onClick={() => setSubPage(null)}
+                      className="p-2 -ml-1 rounded-xl bg-white/15 hover:bg-white/25 active:scale-95 transition"
+                      aria-label="Kembali"
+                    >
+                      <Icon name="ArrowLeft" className="w-5 h-5" />
+                    </button>
+                  ) : (
+                    <div className="w-9 h-9 rounded-xl bg-white/20 backdrop-blur flex items-center justify-center border border-white/25">
+                      <Icon name="Store" className="w-5 h-5 text-white" />
+                    </div>
+                  )}
+                  <div>
+                    <h1 className="text-lg font-bold tracking-tight leading-tight">
+                      {subPage === 'produk'
+                        ? 'Manajemen Produk'
+                        : subPage === 'aruskas'
+                        ? 'Arus Kas Warung'
+                        : 'Asiki.store'}
+                    </h1>
+                    <p className="text-[11px] text-blue-100 font-medium">
+                      {subPage === 'produk'
+                        ? 'Daftar produk & harga standar'
+                        : subPage === 'aruskas'
+                        ? 'Catat pemasukan & pengeluaran'
+                        : 'Catatan Konter Pulsa & PPOB'}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleResetDemo}
+                  className="p-2 rounded-xl bg-white/15 hover:bg-white/25 active:scale-95 transition text-xs font-medium flex items-center gap-1"
+                  title="Reset Data Demo"
+                >
+                  <Icon name="RotateCcw" className="w-4 h-4" />
+                  <span className="hidden sm:inline">Reset</span>
+                </button>
+              </div>
+            </header>
+
+            {/* Main Content */}
+            <main className="flex-1 p-4 space-y-4">
+              {subPage === 'produk' ? (
+                <ProductsView
+                  products={products}
+                  setProducts={setProducts}
+                  showToastMsg={showToastMsg}
+                  setConfirmDialog={setConfirmDialog}
+                  onQuickSell={(p) => openAddTrxModal(p)}
+                />
+              ) : subPage === 'aruskas' ? (
+                <CashflowView
+                  cashflows={cashflows}
+                  setCashflows={setCashflows}
+                  showToastMsg={showToastMsg}
+                  setConfirmDialog={setConfirmDialog}
+                />
+              ) : activeTab === 'home' ? (
+                <DashboardView
+                  summary={summary}
+                  transactions={transactions}
+                  products={products}
+                  onOpenSubPage={(page) => setSubPage(page)}
+                  onGoToTab={goToTab}
+                  onOpenAddTrx={openAddTrxModal}
+                />
+              ) : activeTab === 'transaksi' ? (
+                <TransactionsView
+                  transactions={transactions}
+                  onMarkPaid={handleMarkPaid}
+                  onDeleteTrx={handleDeleteTrx}
+                  onOpenAddTrx={() => openAddTrxModal()}
+                />
+              ) : activeTab === 'hutang' ? (
+                <DebtBookView
+                  transactions={transactions}
+                  setTransactions={setTransactions}
+                  onMarkPaid={handleMarkPaid}
+                  showToastMsg={showToastMsg}
+                />
+              ) : (
+                <ReportsView
+                  transactions={transactions}
+                  cashflows={cashflows}
+                  showToastMsg={showToastMsg}
+                />
+              )}
+            </main>
+
+            {/* Floating Action Button (+) */}
+            {!subPage && (
+              <button
+                onClick={() => openAddTrxModal()}
+                className="fixed bottom-20 right-5 sm:right-auto sm:translate-x-[195px] z-30 w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-500 to-blue-600 text-white shadow-lg shadow-blue-600/30 hover:shadow-xl hover:scale-105 active:scale-95 transition flex items-center justify-center border-2 border-white"
+                aria-label="Tambah Transaksi"
+              >
+                <Icon name="Plus" className="w-7 h-7 stroke-[2.5]" />
+              </button>
+            )}
+
+            {/* Bottom Bar */}
+            <nav className="fixed bottom-0 w-full max-w-lg z-30 bg-white border-t border-slate-200 px-2 py-1.5 shadow-[0_-4px_20px_rgba(0,0,0,0.05)]">
+              <div className="grid grid-cols-4 gap-1">
+                {[
+                  { id: 'home', label: 'Home', icon: 'Home' },
+                  { id: 'transaksi', label: 'Transaksi', icon: 'Receipt' },
+                  { id: 'hutang', label: 'Hutang', icon: 'BookOpen', badge: summary.jumlahKasbon },
+                  { id: 'laporan', label: 'Laporan', icon: 'BarChart3' },
+                ].map((item) => {
+                  const isActive = !subPage && activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => goToTab(item.id)}
+                      className={`relative flex flex-col items-center justify-center py-2 px-1 rounded-xl transition active:scale-95 ${
+                        isActive
+                          ? 'text-blue-700 bg-blue-50 font-semibold'
+                          : 'text-slate-500 hover:text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="relative">
+                        <Icon name={item.icon} className={`w-6 h-6 ${isActive ? 'stroke-[2.3]' : 'stroke-[1.8]'}`} />
+                        {item.badge > 0 && (
+                          <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center border-2 border-white">
+                            {item.badge}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] mt-1">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </nav>
+
+            {/* Modal: Tambah Transaksi */}
+            {showAddTrxModal && (
+              <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+                <div className="w-full max-w-lg bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
+                  <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 bg-slate-50">
+                    <div>
+                      <h2 className="text-lg font-bold text-slate-800">Tambah Transaksi</h2>
+                      <p className="text-xs text-slate-500">Catat penjualan pulsa, token, atau PPOB</p>
+                    </div>
+                    <button
+                      onClick={() => setShowAddTrxModal(false)}
+                      className="p-2 rounded-xl bg-slate-200/70 hover:bg-slate-200 text-slate-600 transition"
+                    >
+                      <Icon name="X" className="w-5 h-5" />
+                    </button>
+                  </div>
+
+                  <form onSubmit={handleSaveTransaction} className="p-5 space-y-4 overflow-y-auto">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Pilih Produk Cepat (Opsional)
+                      </label>
+                      <select
+                        value={trxForm.productId}
+                        onChange={(e) => handleSelectProductInTrx(e.target.value)}
+                        className="w-full px-3.5 py-3 rounded-xl border border-slate-300 bg-white text-sm font-medium focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                      >
+                        <option value="">-- Ketik Manual atau Pilih Produk --</option>
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({formatRupiah(p.sellPrice)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Kategori
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {CATEGORIES.slice(0, 6).map((cat) => {
+                          const active = trxForm.category === cat.id;
+                          return (
+                            <button
+                              type="button"
+                              key={cat.id}
+                              onClick={() => setTrxForm((prev) => ({ ...prev, category: cat.id }))}
+                              className={`py-2.5 px-2 rounded-xl text-xs font-semibold border transition text-center ${
+                                active
+                                  ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                                  : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {cat.id}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Nama Produk / Keterangan
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: Pulsa Telkomsel 10rb"
+                        value={trxForm.productName}
+                        onChange={(e) => setTrxForm((prev) => ({ ...prev, productName: e.target.value }))}
+                        className="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                          Harga Beli (Modal)
+                        </label>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          placeholder="10200"
+                          value={trxForm.buyPrice}
+                          onChange={(e) => setTrxForm((prev) => ({ ...prev, buyPrice: e.target.value }))}
+                          className="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-base font-semibold focus:ring-2 focus:ring-blue-500 outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                          Harga Jual *
+                        </label>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          required
+                          placeholder="12000"
+                          value={trxForm.sellPrice}
+                          onChange={(e) => setTrxForm((prev) => ({ ...prev, sellPrice: e.target.value }))}
+                          className="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-base font-semibold focus:ring-2 focus:ring-emerald-500 outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    {(trxForm.buyPrice || trxForm.sellPrice) && (
+                      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm">
+                        <span className="text-emerald-800 font-medium">Estimasi Laba:</span>
+                        <span
+                          className={`font-bold ${
+                            (Number(trxForm.sellPrice) || 0) - (Number(trxForm.buyPrice) || 0) >= 0
+                              ? 'text-emerald-700'
+                              : 'text-red-600'
+                          }`}
+                        >
+                          {formatRupiah((Number(trxForm.sellPrice) || 0) - (Number(trxForm.buyPrice) || 0))}
+                        </span>
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Status Pembayaran
+                      </label>
+                      <div className="grid grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setTrxForm((prev) => ({ ...prev, status: 'Lunas' }))}
+                          className={`py-3.5 px-4 rounded-xl font-bold text-sm border-2 flex items-center justify-center gap-2 transition ${
+                            trxForm.status === 'Lunas'
+                              ? 'bg-emerald-600 text-white border-emerald-600 shadow-md shadow-emerald-600/20'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Icon name="CheckCircle2" className="w-5 h-5" />
+                          Lunas
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTrxForm((prev) => ({ ...prev, status: 'Hutang' }))}
+                          className={`py-3.5 px-4 rounded-xl font-bold text-sm border-2 flex items-center justify-center gap-2 transition ${
+                            trxForm.status === 'Hutang'
+                              ? 'bg-amber-500 text-white border-amber-500 shadow-md shadow-amber-500/20'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Icon name="Clock" className="w-5 h-5" />
+                          Hutang / Kasbon
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                          Nama Pelanggan {trxForm.status === 'Hutang' ? '*' : '(Opsional)'}
+                        </label>
+                        <input
+                          type="text"
+                          placeholder={trxForm.status === 'Hutang' ? 'Wajib diisi, misal: Mas Budi' : 'Umum'}
+                          value={trxForm.customerName}
+                          onChange={(e) => setTrxForm((prev) => ({ ...prev, customerName: e.target.value }))}
+                          className="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                        />
+                      </div>
+                      {trxForm.status === 'Hutang' && (
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                            No. WhatsApp (Untuk Tagih)
+                          </label>
+                          <input
+                            type="tel"
+                            placeholder="08123456789"
+                            value={trxForm.customerPhone}
+                            onChange={(e) => setTrxForm((prev) => ({ ...prev, customerPhone: e.target.value }))}
+                            className="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Catatan / No. Tujuan (Opsional)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Contoh: 0812xxxx atau ID Meter PLN"
+                        value={trxForm.note}
+                        onChange={(e) => setTrxForm((prev) => ({ ...prev, note: e.target.value }))}
+                        className="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="w-full py-4 rounded-2xl bg-gradient-to-r from-blue-600 to-emerald-600 text-white font-bold text-base shadow-lg shadow-blue-600/25 hover:opacity-95 transition flex items-center justify-center gap-2"
+                    >
+                      <Icon name="Check" className="w-5 h-5 stroke-[2.5]" />
+                      Simpan Transaksi
+                    </button>
+                  </form>
+                </div>
+              </div>
+            )}
+
+            {/* Confirmation Modal */}
+            {confirmDialog && (
+              <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+                <div className="w-full max-w-sm bg-white rounded-2xl p-5 shadow-2xl space-y-4">
+                  <div className="flex items-start gap-3">
+                    <div className="p-2.5 rounded-xl bg-red-100 text-red-600 shrink-0">
+                      <Icon name="AlertCircle" className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-slate-800 text-base">{confirmDialog.title}</h3>
+                      <p className="text-sm text-slate-600 mt-1">{confirmDialog.message}</p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    <button
+                      onClick={() => setConfirmDialog(null)}
+                      className="py-3 rounded-xl border border-slate-200 font-semibold text-sm text-slate-600 hover:bg-slate-50 transition"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      onClick={confirmDialog.onConfirm}
+                      className="py-3 rounded-xl bg-red-600 text-white font-semibold text-sm hover:bg-red-700 transition"
+                    >
+                      Ya, Lanjutkan
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Toast */}
+            {toast && (
+              <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-sm">
+                <div
+                  className={`px-4 py-3 rounded-2xl shadow-lg flex items-center gap-2.5 text-sm font-semibold text-white ${
+                    toast.type === 'error' ? 'bg-red-600' : 'bg-emerald-600'
+                  }`}
+                >
+                  <Icon name={toast.type === 'error' ? 'AlertCircle' : 'CheckCircle2'} className="w-5 h-5 shrink-0" />
+                  <span>{toast.message}</span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    function DashboardView({ summary, transactions, products, onOpenSubPage, onGoToTab, onOpenAddTrx }) {
+      const recentTrx = transactions.slice(0, 4);
+
+      return (
+        <div className="space-y-5">
+          <div className="rounded-3xl bg-gradient-to-br from-blue-700 via-blue-600 to-emerald-600 p-5 text-white shadow-lg shadow-blue-700/20 relative overflow-hidden">
+            <div className="absolute -right-6 -top-6 w-28 h-28 rounded-full bg-white/10" />
+            <div className="absolute -right-2 -bottom-8 w-20 h-20 rounded-full bg-emerald-400/20" />
+
+            <div className="relative z-10">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-blue-100">
+                  Pendapatan Hari Ini
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-white/20 text-[11px] font-semibold">
+                  {summary.countHariIni} Transaksi
+                </span>
+              </div>
+              <div className="text-3xl font-extrabold mt-1.5 tracking-tight">
+                {formatRupiah(summary.pendapatanHariIni)}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 mt-4 pt-4 border-t border-white/20">
+                <div className="bg-white/10 rounded-2xl p-3">
+                  <div className="flex items-center gap-1.5 text-emerald-200 text-xs font-medium">
+                    <Icon name="TrendingUp" className="w-4 h-4" />
+                    <span>Laba Bersih</span>
+                  </div>
+                  <div className="text-lg font-bold mt-1">{formatRupiah(summary.labaBersihHariIni)}</div>
+                </div>
+                <button
+                  onClick={() => onGoToTab('hutang')}
+                  className="bg-white/10 hover:bg-white/20 rounded-2xl p-3 text-left transition active:scale-95"
+                >
+                  <div className="flex items-center gap-1.5 text-amber-200 text-xs font-medium">
+                    <Icon name="Clock" className="w-4 h-4" />
+                    <span>Total Kasbon</span>
+                  </div>
+                  <div className="text-lg font-bold mt-1">{formatRupiah(summary.totalKasbon)}</div>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <h2 className="text-sm font-bold text-slate-700 mb-2.5 px-1">Menu Cepat Konter</h2>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                onClick={() => onOpenSubPage('produk')}
+                className="flex items-center gap-3 p-4 rounded-2xl bg-white border border-slate-200 shadow-sm hover:border-blue-300 hover:bg-blue-50/40 active:scale-95 transition text-left"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+                  <Icon name="Package" className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="font-bold text-slate-800 text-sm">Produk</div>
+                  <div className="text-xs text-slate-500">{products.length} item tersimpan</div>
+                </div>
+              </button>
+
+              <button
+                onClick={() => onOpenSubPage('aruskas')}
+                className="flex items-center gap-3 p-4 rounded-2xl bg-white border border-slate-200 shadow-sm hover:border-emerald-300 hover:bg-emerald-50/40 active:scale-95 transition text-left"
+              >
+                <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                  <Icon name="Wallet" className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="font-bold text-slate-800 text-sm">Arus Kas</div>
+                  <div className="text-xs text-slate-500">Masuk &amp; keluar</div>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {products.length > 0 && (
+            <div>
+              <div className="flex items-center justify-between mb-2.5 px-1">
+                <h2 className="text-sm font-bold text-slate-700">Jual Cepat</h2>
+                <button
+                  onClick={() => onOpenSubPage('produk')}
+                  className="text-xs font-semibold text-blue-600 hover:underline flex items-center"
+                >
+                  Kelola <Icon name="ChevronRight" className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex gap-2.5 overflow-x-auto pb-1">
+                {products.slice(0, 5).map((p) => (
+                  <button
+                    key={p.id}
+                    onClick={() => onOpenAddTrx(p)}
+                    className="shrink-0 w-36 p-3 rounded-2xl bg-white border border-slate-200 hover:border-blue-400 active:scale-95 transition text-left shadow-sm"
+                  >
+                    <span className="inline-block px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-bold mb-1.5">
+                      {p.category}
+                    </span>
+                    <div className="font-bold text-xs text-slate-800 min-h-[32px]">
+                      {p.name}
+                    </div>
+                    <div className="text-sm font-extrabold text-emerald-600 mt-1.5">
+                      {formatRupiah(p.sellPrice)}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div>
+            <div className="flex items-center justify-between mb-2.5 px-1">
+              <h2 className="text-sm font-bold text-slate-700">Transaksi Terbaru</h2>
+              <button
+                onClick={() => onGoToTab('transaksi')}
+                className="text-xs font-semibold text-blue-600 hover:underline flex items-center"
+              >
+                Lihat Semua <Icon name="ChevronRight" className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              {recentTrx.length === 0 ? (
+                <div className="p-6 rounded-2xl bg-white border border-dashed border-slate-300 text-center text-sm text-slate-500">
+                  Belum ada transaksi. Tekan tombol <strong>+</strong> untuk mencatat transaksi pertama.
+                </div>
+              ) : (
+                recentTrx.map((t) => {
+                  const profit = (Number(t.sellPrice) || 0) - (Number(t.buyPrice) || 0);
+                  return (
+                    <div
+                      key={t.id}
+                      className="p-3.5 rounded-2xl bg-white border border-slate-200 flex items-center justify-between gap-3 shadow-sm"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-sm text-slate-800 truncate">{t.productName}</span>
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2">
+                          <span>{t.customerName || 'Umum'}</span>
+                          <span>•</span>
+                          <span>{t.time}</span>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-bold text-sm text-slate-800">{formatRupiah(t.sellPrice)}</div>
+                        <div className="flex items-center justify-end gap-1.5 mt-0.5">
+                          <span className="text-[11px] font-semibold text-emerald-600">
+                            +{formatRupiah(profit)}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              t.status === 'Lunas'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-amber-100 text-amber-700'
+                            }`}
+                          >
+                            {t.status}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function TransactionsView({ transactions, onMarkPaid, onDeleteTrx, onOpenAddTrx }) {
+      const [search, setSearch] = useState('');
+      const [statusFilter, setStatusFilter] = useState('Semua');
+
+      const filtered = useMemo(() => {
+        return transactions.filter((t) => {
+          const matchStatus = statusFilter === 'Semua' || t.status === statusFilter;
+          const q = search.toLowerCase();
+          const matchSearch =
+            !q ||
+            t.productName.toLowerCase().includes(q) ||
+            (t.customerName || '').toLowerCase().includes(q) ||
+            (t.note || '').toLowerCase().includes(q);
+          return matchStatus && matchSearch;
+        });
+      }, [transactions, statusFilter, search]);
+
+      return (
+        <div className="space-y-4">
+          <div className="space-y-2.5">
+            <div className="relative">
+              <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">
+                <Icon name="Search" className="w-4 h-4" />
+              </div>
+              <input
+                type="text"
+                placeholder="Cari produk, nama pelanggan, atau catatan..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full pl-10 pr-4 py-3 rounded-2xl bg-white border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none shadow-sm"
+              />
+            </div>
+
+            <div className="flex gap-2">
+              {['Semua', 'Lunas', 'Hutang'].map((st) => (
+                <button
+                  key={st}
+                  onClick={() => setStatusFilter(st)}
+                  className={`flex-1 py-2.5 rounded-xl text-xs font-bold border transition ${
+                    statusFilter === st
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            {filtered.length === 0 ? (
+              <div className="p-8 rounded-2xl bg-white border border-dashed border-slate-300 text-center space-y-3">
+                <p className="text-sm text-slate-500">Tidak ada transaksi yang cocok.</p>
+                <button
+                  onClick={onOpenAddTrx}
+                  className="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Icon name="Plus" className="w-4 h-4" /> Tambah Transaksi
+                </button>
+              </div>
+            ) : (
+              filtered.map((t) => {
+                const profit = (Number(t.sellPrice) || 0) - (Number(t.buyPrice) || 0);
+                return (
+                  <div
+                    key={t.id}
+                    className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="inline-block px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-bold mb-1">
+                          {t.category}
+                        </span>
+                        <h3 className="font-bold text-slate-800 text-sm">{t.productName}</h3>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {t.customerName || 'Umum'} • {formatDateShort(t.date)} {t.time}
+                        </p>
+                        {t.note && <p className="text-xs text-slate-400 italic mt-0.5">{t.note}</p>}
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-extrabold text-base text-slate-800">
+                          {formatRupiah(t.sellPrice)}
+                        </div>
+                        <div className="text-[11px] text-slate-400">Modal: {formatRupiah(t.buyPrice)}</div>
+                        <div className="text-xs font-bold text-emerald-600">Laba: {formatRupiah(profit)}</div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                      <span
+                        className={`px-3 py-1 rounded-full text-xs font-bold ${
+                          t.status === 'Lunas'
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : 'bg-amber-100 text-amber-700'
+                        }`}
+                      >
+                        {t.status}
+                      </span>
+
+                      <div className="flex items-center gap-2">
+                        {t.status === 'Hutang' && (
+                          <button
+                            onClick={() => onMarkPaid(t.id)}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 active:scale-95 transition flex items-center gap-1"
+                          >
+                            <Icon name="Check" className="w-3.5 h-3.5" /> Lunasi
+                          </button>
+                        )}
+                        <button
+                          onClick={() => onDeleteTrx(t)}
+                          className="p-2 rounded-xl bg-slate-100 text-slate-500 hover:bg-red-50 hover:text-red-600 transition"
+                          aria-label="Hapus"
+                        >
+                          <Icon name="Trash2" className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    function ProductsView({ products, setProducts, showToastMsg, setConfirmDialog, onQuickSell }) {
+      const [showForm, setShowForm] = useState(false);
+      const [editingId, setEditingId] = useState(null);
+      const [search, setSearch] = useState('');
+      const [form, setForm] = useState({ name: '', category: 'Pulsa', buyPrice: '', sellPrice: '' });
+
+      const openAdd = () => {
+        setEditingId(null);
+        setForm({ name: '', category: 'Pulsa', buyPrice: '', sellPrice: '' });
+        setShowForm(true);
+      };
+
+      const openEdit = (p) => {
+        setEditingId(p.id);
+        setForm({ name: p.name, category: p.category, buyPrice: String(p.buyPrice), sellPrice: String(p.sellPrice) });
+        setShowForm(true);
+      };
+
+      const handleSave = (e) => {
+        e.preventDefault();
+        if (!form.name.trim()) {
+          showToastMsg('Nama produk wajib diisi', 'error');
+          return;
+        }
+        const buy = Number(form.buyPrice) || 0;
+        const sell = Number(form.sellPrice) || 0;
+        if (sell <= 0) {
+          showToastMsg('Harga jual harus lebih dari 0', 'error');
+          return;
+        }
+
+        if (editingId) {
+          setProducts((prev) =>
+            prev.map((p) =>
+              p.id === editingId
+                ? { ...p, name: form.name.trim(), category: form.category, buyPrice: buy, sellPrice: sell }
+                : p
+            )
+          );
+          showToastMsg('Produk berhasil diperbarui');
+        } else {
+          const newProd = {
+            id: `prd-${Date.now()}`,
+            name: form.name.trim(),
+            category: form.category,
+            buyPrice: buy,
+            sellPrice: sell,
+          };
+          setProducts((prev) => [newProd, ...prev]);
+          showToastMsg('Produk baru ditambahkan');
+        }
+        setShowForm(false);
+      };
+
+      const handleDelete = (p) => {
+        setConfirmDialog({
+          title: 'Hapus Produk?',
+          message: `Hapus "${p.name}" dari daftar produk standar?`,
+          onConfirm: () => {
+            setProducts((prev) => prev.filter((item) => item.id !== p.id));
+            setConfirmDialog(null);
+            showToastMsg('Produk dihapus');
+          },
+        });
+      };
+
+      const filtered = products.filter(
+        (p) =>
+          p.name.toLowerCase().includes(search.toLowerCase()) ||
+          p.category.toLowerCase().includes(search.toLowerCase())
+      );
+
+      return (
+        <div className="space-y-4">
+          <button
+            onClick={openAdd}
+            className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-blue-600 to-emerald-600 text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 active:scale-95 transition"
+          >
+            <Icon name="Plus" className="w-5 h-5" />
+            Tambah Produk Baru
+          </button>
+
+          <div className="relative">
+            <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">
+              <Icon name="Search" className="w-4 h-4" />
+            </div>
+            <input
+              type="text"
+              placeholder="Cari nama produk atau kategori..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full pl-10 pr-4 py-3 rounded-2xl bg-white border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+            />
+          </div>
+
+          {showForm && (
+            <form onSubmit={handleSave} className="p-4 rounded-2xl bg-white border-2 border-blue-200 shadow-md space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-sm text-slate-800">
+                  {editingId ? 'Edit Produk' : 'Tambah Produk Standar'}
+                </h3>
+                <button type="button" onClick={() => setShowForm(false)} className="p-1.5 rounded-lg bg-slate-100 text-slate-500">
+                  <Icon name="X" className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Nama Produk *</label>
+                <input
+                  type="text"
+                  placeholder="Contoh: Pulsa Indosat 20.000"
+                  value={form.name}
+                  onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Kategori</label>
+                <select
+                  value={form.category}
+                  onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value }))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c.id} value={c.id}>{c.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Harga Beli</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    placeholder="19800"
+                    value={form.buyPrice}
+                    onChange={(e) => setForm((prev) => ({ ...prev, buyPrice: e.target.value }))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Harga Jual *</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    placeholder="22000"
+                    value={form.sellPrice}
+                    onChange={(e) => setForm((prev) => ({ ...prev, sellPrice: e.target.value }))}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold outline-none"
+                  />
+                </div>
+              </div>
+
+              <button type="submit" className="w-full py-3 rounded-xl bg-blue-600 text-white font-bold text-sm hover:bg-blue-700 transition">
+                {editingId ? 'Simpan Perubahan' : 'Simpan Produk'}
+              </button>
+            </form>
+          )}
+
+          <div className="space-y-2.5">
+            {filtered.map((p) => {
+              const margin = (Number(p.sellPrice) || 0) - (Number(p.buyPrice) || 0);
+              return (
+                <div key={p.id} className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <span className="inline-block px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[10px] font-bold mb-1">
+                      {p.category}
+                    </span>
+                    <h4 className="font-bold text-sm text-slate-800 truncate">{p.name}</h4>
+                    <div className="text-xs text-slate-500 mt-1 flex flex-wrap gap-x-2">
+                      <span>Beli: {formatRupiah(p.buyPrice)}</span>
+                      <span className="font-bold text-emerald-600">Jual: {formatRupiah(p.sellPrice)}</span>
+                      <span className="text-blue-600 font-medium">(+{formatRupiah(margin)})</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() => onQuickSell(p)}
+                      className="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 font-bold text-xs hover:bg-emerald-100 active:scale-95 transition"
+                    >
+                      Jual
+                    </button>
+                    <button
+                      onClick={() => openEdit(p)}
+                      className="p-2 rounded-xl bg-slate-100 text-slate-600 hover:bg-blue-50 hover:text-blue-600 transition"
+                      aria-label="Edit produk"
+                    >
+                      <Icon name="Edit3" className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => handleDelete(p)}
+                      className="p-2 rounded-xl bg-slate-100 text-slate-500 hover:bg-red-50 hover:text-red-600 transition"
+                      aria-label="Hapus produk"
+                    >
+                      <Icon name="Trash2" className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    function DebtBookView({ transactions, setTransactions, onMarkPaid, showToastMsg }) {
+      const [editingPhoneId, setEditingPhoneId] = useState(null);
+      const [phoneInput, setPhoneInput] = useState('');
+
+      const unpaidList = useMemo(() => transactions.filter((t) => t.status === 'Hutang'), [transactions]);
+      const totalDebt = useMemo(() => unpaidList.reduce((sum, t) => sum + (Number(t.sellPrice) || 0), 0), [unpaidList]);
+
+      const buildWAMessage = (t) => {
+        return `Halo ${t.customerName || 'Kak'}, izin mengingatkan tagihan kasbon di *Asiki.store* untuk *${t.productName}* tanggal ${formatDateShort(t.date)} sebesar *${formatRupiah(t.sellPrice)}*. Terima kasih ya!`;
+      };
+
+      const handleTagihWA = (t) => {
+        const waPhone = normalizePhoneWA(t.customerPhone);
+        const text = encodeURIComponent(buildWAMessage(t));
+        if (waPhone) {
+          window.open(`https://wa.me/${waPhone}?text=${text}`, '_blank', 'noopener,noreferrer');
+        } else {
+          setEditingPhoneId(t.id);
+          setPhoneInput('');
+          showToastMsg('Masukkan nomor WA pelanggan dulu', 'error');
+        }
+      };
+
+      const handleCopyTagihan = (t) => {
+        const msg = buildWAMessage(t);
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(msg);
+          } else {
+            const el = document.createElement('textarea');
+            el.value = msg;
+            document.body.appendChild(el);
+            el.select();
+            document.execCommand('copy');
+            document.body.removeChild(el);
+          }
+          showToastMsg('Teks tagihan disalin!');
+        } catch {
+          showToastMsg('Gagal menyalin teks', 'error');
+        }
+      };
+
+      const handleSavePhone = (trxId) => {
+        setTransactions((prev) =>
+          prev.map((t) => (t.id === trxId ? { ...t, customerPhone: phoneInput.trim() } : t))
+        );
+        setEditingPhoneId(null);
+        showToastMsg('Nomor WA disimpan');
+      };
+
+      return (
+        <div className="space-y-4">
+          <div className="rounded-3xl bg-gradient-to-r from-amber-500 to-orange-500 p-5 text-white shadow-md">
+            <div className="text-xs font-semibold uppercase tracking-wider text-amber-100">
+              Total Kasbon Belum Lunas
+            </div>
+            <div className="text-3xl font-extrabold mt-1">{formatRupiah(totalDebt)}</div>
+            <div className="text-xs text-amber-100 mt-1.5 font-medium">
+              {unpaidList.length} catatan hutang pelanggan aktif
+            </div>
+          </div>
+
+          {unpaidList.length === 0 ? (
+            <div className="p-8 rounded-2xl bg-white border border-slate-200 text-center space-y-2">
+              <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+                <Icon name="CheckCircle2" className="w-7 h-7" />
+              </div>
+              <h3 className="font-bold text-slate-800">Semua Lunas!</h3>
+              <p className="text-sm text-slate-500">Tidak ada pelanggan yang memiliki kasbon saat ini.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {unpaidList.map((t) => (
+                <div key={t.id} className="p-4 rounded-2xl bg-white border border-amber-200 shadow-sm space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="font-bold text-base text-slate-800">{t.customerName || 'Pelanggan'}</h3>
+                      <p className="text-xs font-medium text-slate-600 mt-0.5">{t.productName}</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        {formatDateShort(t.date)} • {t.time}
+                        {t.note ? ` • ${t.note}` : ''}
+                      </p>
+                      {t.customerPhone && (
+                        <p className="text-xs text-blue-600 font-medium mt-1 flex items-center gap-1">
+                          <Icon name="Phone" className="w-3.5 h-3.5" /> {t.customerPhone}
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-lg font-extrabold text-amber-600">{formatRupiah(t.sellPrice)}</div>
+                      <span className="inline-block px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-bold">
+                        Belum Lunas
+                      </span>
+                    </div>
+                  </div>
+
+                  {editingPhoneId === t.id && (
+                    <div className="flex gap-2 pt-1">
+                      <input
+                        type="tel"
+                        placeholder="Contoh: 08123456789"
+                        value={phoneInput}
+                        onChange={(e) => setPhoneInput(e.target.value)}
+                        className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                      <button onClick={() => handleSavePhone(t.id)} className="px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold">
+                        Simpan
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2.5 pt-1">
+                    <button
+                      onClick={() => handleTagihWA(t)}
+                      className="py-3 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition"
+                    >
+                      <Icon name="MessageCircle" className="w-4 h-4" />
+                      Tagih via WA
+                    </button>
+                    <button
+                      onClick={() => onMarkPaid(t.id)}
+                      className="py-3 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition"
+                    >
+                      <Icon name="CheckCircle2" className="w-4 h-4" />
+                      Tandai Lunas
+                    </button>
+                  </div>
+                  <button
+                    onClick={() => handleCopyTagihan(t)}
+                    className="w-full py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Icon name="Copy" className="w-3.5 h-3.5" /> Salin Pesan Tagihan
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    function CashflowView({ cashflows, setCashflows, showToastMsg, setConfirmDialog }) {
+      const [type, setType] = useState('Pengeluaran');
+      const [amount, setAmount] = useState('');
+      const [description, setDescription] = useState('');
+      const [date, setDate] = useState(getTodayISO());
+
+      const totals = useMemo(() => {
+        const masuk = cashflows.filter((c) => c.type === 'Pemasukan').reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
+        const keluar = cashflows.filter((c) => c.type === 'Pengeluaran').reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
+        return { masuk, keluar, saldo: masuk - keluar };
+      }, [cashflows]);
+
+      const handleSubmit = (e) => {
+        e.preventDefault();
+        const num = Number(amount) || 0;
+        if (num <= 0) {
+          showToastMsg('Nominal harus lebih dari 0', 'error');
+          return;
+        }
+        if (!description.trim()) {
+          showToastMsg('Isi keterangan arus kas', 'error');
+          return;
+        }
+        const newEntry = { id: `cf-${Date.now()}`, date, type, amount: num, description: description.trim() };
+        setCashflows((prev) => [newEntry, ...prev]);
+        setAmount('');
+        setDescription('');
+        showToastMsg(`${type} berhasil dicatat!`);
+      };
+
+      const handleDelete = (item) => {
+        setConfirmDialog({
+          title: 'Hapus Catatan Kas?',
+          message: `Hapus "${item.description}" (${formatRupiah(item.amount)})?`,
+          onConfirm: () => {
+            setCashflows((prev) => prev.filter((c) => c.id !== item.id));
+            setConfirmDialog(null);
+            showToastMsg('Catatan kas dihapus');
+          },
+        });
+      };
+
+      return (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200">
+              <div className="flex items-center gap-1.5 text-emerald-700 text-xs font-bold">
+                <Icon name="ArrowDownLeft" className="w-4 h-4" /> Pemasukan
+              </div>
+              <div className="text-lg font-extrabold text-emerald-800 mt-1">{formatRupiah(totals.masuk)}</div>
+            </div>
+            <div className="p-4 rounded-2xl bg-red-50 border border-red-200">
+              <div className="flex items-center gap-1.5 text-red-700 text-xs font-bold">
+                <Icon name="ArrowUpRight" className="w-4 h-4" /> Pengeluaran
+              </div>
+              <div className="text-lg font-extrabold text-red-800 mt-1">{formatRupiah(totals.keluar)}</div>
+            </div>
+          </div>
+
+          <form onSubmit={handleSubmit} className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3">
+            <h3 className="font-bold text-sm text-slate-800">Catat Arus Kas Operasional</h3>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setType('Pemasukan')}
+                className={`py-3 rounded-xl font-bold text-xs border-2 flex items-center justify-center gap-1.5 transition ${
+                  type === 'Pemasukan' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-600 border-slate-200'
+                }`}
+              >
+                <Icon name="ArrowDownLeft" className="w-4 h-4" /> Pemasukan
+              </button>
+              <button
+                type="button"
+                onClick={() => setType('Pengeluaran')}
+                className={`py-3 rounded-xl font-bold text-xs border-2 flex items-center justify-center gap-1.5 transition ${
+                  type === 'Pengeluaran' ? 'bg-red-600 text-white border-red-600' : 'bg-slate-50 text-slate-600 border-slate-200'
+                }`}
+              >
+                <Icon name="ArrowUpRight" className="w-4 h-4" /> Pengeluaran
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Nominal *</label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  placeholder="25000"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Tanggal</label>
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Keterangan *</label>
+              <input
+                type="text"
+                placeholder="Contoh: Beli kertas struk / Bayar WiFi konter"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <button type="submit" className="w-full py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm transition active:scale-95">
+              Simpan Arus Kas
+            </button>
+          </form>
+
+          <div className="space-y-2.5">
+            <h3 className="text-sm font-bold text-slate-700 px-1">Riwayat Arus Kas</h3>
+            {cashflows.map((c) => (
+              <div key={c.id} className="p-3.5 rounded-2xl bg-white border border-slate-200 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                      c.type === 'Pemasukan' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'
+                    }`}
+                  >
+                    <Icon name={c.type === 'Pemasukan' ? 'ArrowDownLeft' : 'ArrowUpRight'} className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm text-slate-800 truncate">{c.description}</div>
+                    <div className="text-xs text-slate-400">{formatDateShort(c.date)}</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className={`font-bold text-sm ${c.type === 'Pemasukan' ? 'text-emerald-600' : 'text-red-600'}`}>
+                    {c.type === 'Pemasukan' ? '+' : '-'}{formatRupiah(c.amount)}
+                  </span>
+                  <button
+                    onClick={() => handleDelete(c)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition"
+                    aria-label="Hapus arus kas"
+                  >
+                    <Icon name="Trash2" className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    function ReportsView({ transactions, cashflows, showToastMsg }) {
+      const [startDate, setStartDate] = useState(getDaysAgoISO(7));
+      const [endDate, setEndDate] = useState(getTodayISO());
+
+      const filteredTrx = useMemo(() => {
+        return transactions.filter((t) => {
+          if (startDate && t.date < startDate) return false;
+          if (endDate && t.date > endDate) return false;
+          return true;
+        });
+      }, [transactions, startDate, endDate]);
+
+      const stats = useMemo(() => {
+        const omzet = filteredTrx.reduce((s, t) => s + (Number(t.sellPrice) || 0), 0);
+        const modal = filteredTrx.reduce((s, t) => s + (Number(t.buyPrice) || 0), 0);
+        const laba = omzet - modal;
+        return { omzet, modal, laba };
+      }, [filteredTrx]);
+
+      const setPreset = (days) => {
+        setEndDate(getTodayISO());
+        if (days === null) {
+          setStartDate('');
+          setEndDate('');
+        } else {
+          setStartDate(getDaysAgoISO(days));
+        }
+      };
+
+      const handleExportCSV = () => {
+        if (filteredTrx.length === 0) {
+          showToastMsg('Tidak ada data transaksi untuk diexport', 'error');
+          return;
+        }
+
+        const headers = ['Tanggal', 'Jam', 'Kategori', 'Produk', 'Pelanggan', 'Harga Beli', 'Harga Jual', 'Laba', 'Status', 'Catatan'];
+        const rows = filteredTrx.map((t) => {
+          const laba = (Number(t.sellPrice) || 0) - (Number(t.buyPrice) || 0);
+          const escape = (val) => `"${String(val || '').replace(/"/g, '""')}"`;
+          return [
+            escape(t.date), escape(t.time), escape(t.category), escape(t.productName),
+            escape(t.customerName || 'Umum'), t.buyPrice || 0, t.sellPrice || 0, laba,
+            escape(t.status), escape(t.note || ''),
+          ].join(',');
+        });
+
+        const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', `laporan-asiki-store-${getTodayISO()}.csv`);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        showToastMsg('File CSV berhasil diunduh!');
+      };
+
+      return (
+        <div className="space-y-4">
+          <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3">
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-700">
+              <Icon name="Filter" className="w-4 h-4 text-blue-600" />
+              Filter Tanggal Laporan
+            </div>
+
+            <div className="flex gap-2 flex-wrap">
+              <button onClick={() => setPreset(0)} className="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-bold hover:bg-blue-100">Hari Ini</button>
+              <button onClick={() => setPreset(7)} className="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-bold hover:bg-blue-100">7 Hari</button>
+              <button onClick={() => setPreset(30)} className="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 text-xs font-bold hover:bg-blue-100">30 Hari</button>
+              <button onClick={() => setPreset(null)} className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold hover:bg-slate-200">Semua</button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Dari Tanggal</label>
+                <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-medium outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Sampai Tanggal</label>
+                <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-medium outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="p-3.5 rounded-2xl bg-blue-600 text-white shadow-sm">
+              <div className="text-[11px] text-blue-100 font-medium">Total Omzet</div>
+              <div className="text-lg font-extrabold mt-0.5">{formatRupiah(stats.omzet)}</div>
+            </div>
+            <div className="p-3.5 rounded-2xl bg-emerald-600 text-white shadow-sm">
+              <div className="text-[11px] text-emerald-100 font-medium">Laba Transaksi</div>
+              <div className="text-lg font-extrabold mt-0.5">{formatRupiah(stats.laba)}</div>
+            </div>
+          </div>
+
+          <button
+            onClick={handleExportCSV}
+            className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 active:scale-95 transition"
+          >
+            <Icon name="Download" className="w-5 h-5" />
+            Export Laporan ke CSV ({filteredTrx.length} Data)
+          </button>
+
+          <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+              <span className="font-bold text-xs text-slate-700 flex items-center gap-1.5">
+                <Icon name="Calendar" className="w-4 h-4 text-blue-600" />
+                Riwayat Transaksi
+              </span>
+              <span className="text-xs text-slate-500 font-medium">{filteredTrx.length} baris</span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500">
+                    <th className="py-2.5 px-3 font-semibold">Tanggal</th>
+                    <th className="py-2.5 px-3 font-semibold">Produk</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">Jual</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">Laba</th>
+                    <th className="py-2.5 px-3 font-semibold text-center">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredTrx.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-400">
+                        Tidak ada transaksi pada rentang tanggal ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredTrx.map((t) => {
+                      const laba = (Number(t.sellPrice) || 0) - (Number(t.buyPrice) || 0);
+                      return (
+                        <tr key={t.id} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-3 whitespace-nowrap text-slate-500">
+                            <div>{formatDateShort(t.date)}</div>
+                            <div className="text-[10px] text-slate-400">{t.time}</div>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold text-slate-800">{t.productName}</div>
+                            <div className="text-[10px] text-slate-400">{t.customerName || 'Umum'}</div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-semibold text-slate-700 whitespace-nowrap">
+                            {formatRupiah(t.sellPrice)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-bold text-emerald-600 whitespace-nowrap">
+                            +{formatRupiah(laba)}
+                          </td>
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                t.status === 'Lunas' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+                              }`}
+                            >
+                              {t.status}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
